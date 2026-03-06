@@ -1,0 +1,32 @@
+# Data and outputs (keep Kaggle/repo small)
+corpora/
+output/
+sysnthetic lines/
+*.zip
+*.parquet
+*.parquet.metadata
+
+# Scraper outputs
+nie_scraper/output/
+sri_lanka_scraper/output/
+pdf_cache/
+.seen_urls.txt
+
+# Cache and temp
+.cache/
+*.pyc
+__pycache__/
+.ipynb_checkpoints/
+*.egg-info/
+.eggs/
+
+# Env and secrets
+.env
+.env.local
+*.pem
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
