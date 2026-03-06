@@ -1,4 +1,6 @@
 # Data and outputs (keep Kaggle/repo small)
+data/*
+!data/README.md
 corpora/
 output/
 sysnthetic lines/

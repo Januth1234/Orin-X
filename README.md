@@ -1,10 +1,10 @@
 # Orin X – Trilingual corpus pipeline
 
-Build unified Sinhala / Tamil / English corpora for fine-tuning (e.g. Phi-4 14B). Pipeline: **extract MADLAD → normalize → merge & deduplicate**. No scrapers run in this workflow (run those locally if needed).
+Build unified Sinhala / Tamil / English corpora for **fine-tuning Phi-4 14B** (Microsoft). Pipeline: **scrapers → extract MADLAD → normalize → merge & deduplicate**.
 
 ## Push to GitHub
 
-- Repo is ready to push. Large data and outputs are ignored via `.gitignore` (`corpora/`, `output/`, `*.parquet`, scraper caches).
+- Repo is ready to push. Large data and outputs are ignored via `.gitignore` (`data/`, `corpora/`, `output/`, `*.parquet`, scraper caches).
 - Only code and small config are committed; datasets live in Kaggle Datasets or local disk.
 
 ## Run on Kaggle (without filling storage)
@@ -13,8 +13,8 @@ Build unified Sinhala / Tamil / English corpora for fine-tuning (e.g. Phi-4 14B)
 2. **Add datasets** (e.g. [MADLAD_CulturaX_cleaned](https://www.kaggle.com/datasets) or your copy; optional: add a dataset with `raw/sinhala_3M.txt`, `raw/tamil_3M.txt`).
 3. **Clone this repo** or upload the `dataset_pipeline` folder and set the repo as the working directory.
 4. **Set env** (in the notebook or “Settings” → “Environment”):
-   - `DATA_DIR=/kaggle/input/<your-madlad-dataset>/` (or where parquet + optional `raw/` live)
-   - `OUTPUT_DIR=/kaggle/working`
+   - `DATA_DIR=/kaggle/input/<your-dataset>/` (or `/kaggle/working/data` – all datasets live under `data/`)
+   - `OUTPUT_DIR=/kaggle/working/data`
    - `CLEANUP_WORK=1` to delete intermediate `work/` after merge (saves disk)
    - Optional: `SKIP_MADLAD=1` if you only have raw `.txt` and no parquet.
    - Optional: `LIMIT_SI=500000`, `LIMIT_TA=500000`, `LIMIT_EN=500000` to cap lines per language (saves disk).
@@ -25,6 +25,30 @@ Build unified Sinhala / Tamil / English corpora for fine-tuning (e.g. Phi-4 14B)
    Outputs: `unified_si.txt`, `unified_ta.txt`, `unified_en.txt` under `OUTPUT_DIR`.
 
 Do **not** run the NIE or Sri Lanka scrapers on Kaggle; run them locally and, if needed, add their outputs to `DATA_DIR/raw/` or your Kaggle dataset.
+
+## Full Kaggle run (scrapers + pipeline → Phi-4 14B)
+
+Runs **all scrapers** (NIE PDFs, Sri Lanka 100+ sources), your 3M lines, MADLAD, synthetic, UD Sinhala, then the full corpus pipeline. Target model: **Phi-4 14B**.
+
+**1. Add data** – Attach your Kaggle dataset(s) with:
+- `raw/sinhala_3M.txt`, `raw/tamil_3M.txt` (required)
+- `raw/sinhala_sentences.txt`, `raw/tamil_sentences.txt`, `raw/ud_sinhala_sentences.txt` (optional)
+- `MADLAD_CulturaX_cleaned/data/*.parquet` (optional)
+
+**2. New Notebook** – Paste and run:
+
+```python
+# Cell 1: Clone repo
+!git clone https://github.com/Januth1234/Orin-X.git
+%cd Orin-X
+
+# Cell 2: Run full pipeline (scrapers + corpus)
+!python kaggle_run_all.py
+```
+
+Outputs: `unified_si.txt`, `unified_ta.txt`, `unified_en.txt` in `data/` (or `/kaggle/working/data/` on Kaggle). Use these for fine-tuning **Phi-4 14B** (QLoRA) in a follow-up notebook.
+
+**Note:** Scrapers use polite delays (~2.5s between requests). NIE + Sri Lanka can take 1–3 hours. Enable "Internet" in Notebook settings.
 
 ## Pipeline steps (what runs)
 

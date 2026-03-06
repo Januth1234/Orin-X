@@ -3,8 +3,8 @@ Single entry point for corpus pipeline: extract MADLAD -> normalize -> merge & d
 Uses env vars so it works locally and on Kaggle without filling disk.
 
 Env (optional):
-  DATA_DIR   - root for inputs (MADLAD parquet, raw/*.txt). Default: corpora
-  OUTPUT_DIR - final unified .txt and splits. Default: corpora/out
+  DATA_DIR   - root for inputs (MADLAD parquet, raw/*.txt). Default: data
+  OUTPUT_DIR - final unified .txt and splits. Default: data
   WORK_DIR   - intermediates (extracted, normalized). Default: OUTPUT_DIR/work
   SKIP_MADLAD - set to 1 to skip MADLAD extraction
   CLEANUP_WORK - set to 1 to delete WORK_DIR after merge (saves Kaggle disk)
@@ -40,8 +40,8 @@ def _find_madlad_data(data_dir: Path) -> Path | None:
 
 
 def main() -> None:
-    data_dir = _dir("DATA_DIR", "corpora")
-    output_dir = _dir("OUTPUT_DIR", "corpora/out")
+    data_dir = _dir("DATA_DIR", "data")
+    output_dir = _dir("OUTPUT_DIR", "data")
     work_dir = _dir("WORK_DIR", str(output_dir / "work"))
     skip_madlad = os.environ.get("SKIP_MADLAD", "").strip() == "1"
     cleanup = os.environ.get("CLEANUP_WORK", "").strip() == "1"
@@ -94,6 +94,13 @@ def main() -> None:
         ("madlad_si.norm.txt", [extracted_dir / "madlad_si.txt"], 40),
         ("madlad_ta.norm.txt", [extracted_dir / "madlad_ta.txt"], 40),
         ("madlad_en.norm.txt", [extracted_dir / "madlad_en.txt"], 40),
+        # Scraper outputs (NIE, Sri Lanka) - from jsonl_to_text
+        ("nie_si.norm.txt", [raw_dir / "nie_si.txt"], 2),
+        ("nie_ta.norm.txt", [raw_dir / "nie_ta.txt"], 2),
+        ("nie_en.norm.txt", [raw_dir / "nie_en.txt"], 2),
+        ("sri_lanka_si.norm.txt", [raw_dir / "sri_lanka_si.txt"], 2),
+        ("sri_lanka_ta.norm.txt", [raw_dir / "sri_lanka_ta.txt"], 2),
+        ("sri_lanka_en.norm.txt", [raw_dir / "sri_lanka_en.txt"], 2),
     ]
 
     for name, candidates, min_ch in norm_specs:
@@ -112,14 +119,20 @@ def main() -> None:
             normalized_dir / "ud_sinhala.norm.txt",
             normalized_dir / "sinhala_3M.norm.txt",
             normalized_dir / "madlad_si.norm.txt",
+            normalized_dir / "nie_si.norm.txt",
+            normalized_dir / "sri_lanka_si.norm.txt",
         ],
         "ta": [
             normalized_dir / "synthetic_tamil.norm.txt",
             normalized_dir / "tamil_3M.norm.txt",
             normalized_dir / "madlad_ta.norm.txt",
+            normalized_dir / "nie_ta.norm.txt",
+            normalized_dir / "sri_lanka_ta.norm.txt",
         ],
         "en": [
             normalized_dir / "madlad_en.norm.txt",
+            normalized_dir / "nie_en.norm.txt",
+            normalized_dir / "sri_lanka_en.norm.txt",
         ],
     }
     limit_env = os.environ.get
