@@ -1,0 +1,196 @@
+"""
+Phi-4-reasoning-vision-15B fine-tuning on TPU (v5e-8 or similar) with FSDP.
+Uses bf16 (no 4-bit; BitsAndBytes does not support TPU). Same data as run_finetune.py.
+
+Prerequisites: TPU VM with PyTorch/XLA (e.g. Google Cloud TPU v5e-8).
+  export PJRT_DEVICE=TPU   # if not set by default
+
+Usage:
+  python run_finetune_tpu.py --data-path /path/to/unified_txt --output-dir /path/out
+  DATA_PATH=... OUTPUT_DIR=... python run_finetune_tpu.py
+"""
+
+import os
+import sys
+import random
+import argparse
+from pathlib import Path
+
+# Prefer TPU when available
+os.environ.setdefault("PJRT_DEVICE", "TPU")
+
+# --- Config (override with env or CLI) ---
+DEFAULT_DATA_PATH = "/kaggle/working/data"
+DEFAULT_OUTPUT_DIR = "/tmp/phi4-vision-tpu"
+MODEL_ID = "microsoft/Phi-4-reasoning-vision-15B"
+
+MAX_SAMPLES = 500_000   # TPU VM often has more RAM; increase if needed
+MAX_LENGTH = 256
+BATCH_SIZE = 4         # per TPU core; 8 cores -> effective batch 32
+GRADIENT_ACCUM = 4
+LR = 2e-5
+EPOCHS = 1
+LORA_R = 16
+
+
+def load_corpus_capped(path: Path, max_samples: int):
+    rows = []
+    for f in sorted(path.glob("unified_*.txt")):
+        if not f.is_file() or len(rows) >= max_samples:
+            break
+        with open(f, "r", encoding="utf-8") as fp:
+            for line in fp:
+                if len(rows) >= max_samples:
+                    break
+                line = line.strip()
+                if len(line) < 20:
+                    continue
+                rows.append({"text": line})
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser(description="Phi-4 vision fine-tune on TPU (FSDP + bf16 + LoRA)")
+    p.add_argument("--data-path", default=os.environ.get("DATA_PATH", DEFAULT_DATA_PATH), help="Dir with unified_*.txt")
+    p.add_argument("--output-dir", default=os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_DIR), help="Save adapter + tokenizer")
+    p.add_argument("--max-samples", type=int, default=MAX_SAMPLES, help=f"Max lines (default {MAX_SAMPLES})")
+    p.add_argument("--epochs", type=int, default=EPOCHS)
+    p.add_argument("--skip-train", action="store_true", help="Only load data + model")
+    args = p.parse_args()
+
+    data_path = Path(args.data_path)
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    print("=== Phi-4-reasoning-vision-15B TPU (FSDP + bf16 + LoRA) ===\n")
+
+    # 1) Install deps (optimum-tpu from Google index; rest from PyPI)
+    print("--- Installing dependencies ---")
+    import subprocess
+    subprocess.run([
+        sys.executable, "-m", "pip", "install", "-q",
+        "optimum-tpu", "-f", "https://storage.googleapis.com/libtpu-releases/index.html",
+    ], check=False)
+    subprocess.run([
+        sys.executable, "-m", "pip", "install", "-q",
+        "transformers", "datasets", "accelerate", "peft", "trl", "sentencepiece", "protobuf",
+    ], check=False)
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoProcessor, TrainingArguments, Trainer
+    from peft import LoraConfig, get_peft_model, TaskType
+    from datasets import Dataset
+    from optimum.tpu import fsdp_v2
+
+    # 2) Enable FSDP v2 before loading model
+    fsdp_v2.use_fsdp_v2()
+
+    # 3) Data
+    print("--- Loading corpus ---")
+    all_rows = load_corpus_capped(data_path, args.max_samples)
+    if not all_rows:
+        raise SystemExit(f"No rows from {data_path}. Check DATA_PATH.")
+    random.seed(42)
+    random.shuffle(all_rows)
+    split = int(0.95 * len(all_rows))
+    train_rows = all_rows[:split]
+    eval_rows = all_rows[split:]
+    ds_train = Dataset.from_list(train_rows)
+    ds_eval = Dataset.from_list(eval_rows) if eval_rows else None
+    print(f"Train: {len(train_rows)}, Eval: {len(eval_rows) or 0}")
+
+    # 4) Tokenizer
+    print("--- Loading tokenizer ---")
+    processor = AutoProcessor.from_pretrained(MODEL_ID, trust_remote_code=True)
+    tokenizer = processor.tokenizer
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    def tokenize(examples):
+        out = tokenizer(
+            examples["text"],
+            truncation=True,
+            max_length=MAX_LENGTH,
+            padding="max_length",
+            return_tensors=None,
+        )
+        # Causal LM: labels = input_ids, -100 for padding
+        pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+        labels = [[id_ if id_ != pad_id else -100 for id_ in ids] for ids in out["input_ids"]]
+        out["labels"] = labels
+        return out
+
+    ds_train = ds_train.map(tokenize, batched=True, remove_columns=["text"])
+    if ds_eval is not None:
+        ds_eval = ds_eval.map(tokenize, batched=True, remove_columns=["text"])
+    ds_train.set_format("torch")
+    if ds_eval is not None:
+        ds_eval.set_format("torch")
+
+    # 5) Model (bf16, no quantization on TPU)
+    print("--- Loading model (bf16, FSDP will shard) ---")
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID,
+        torch_dtype=torch.bfloat16,
+        trust_remote_code=True,
+    )
+    model.gradient_checkpointing_enable()
+
+    # FSDP training args (must be obtained before PEFT so sharding sees full structure)
+    try:
+        fsdp_training_args = fsdp_v2.get_fsdp_training_args(model)
+    except Exception as e:
+        print(f"Warning: get_fsdp_training_args failed ({e}). Using minimal XLA/FSDP args.")
+        fsdp_training_args = {
+            "xla": True,
+            "xla_fsdp_v2": True,
+            "xla_fsdp_grad_ckpt": True,
+            "fsdp": "full_shard",
+        }
+
+    # LoRA
+    lora = LoraConfig(
+        r=LORA_R,
+        lora_alpha=32,
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        lora_dropout=0.05,
+        bias="none",
+        task_type=TaskType.CAUSAL_LM,
+    )
+    model = get_peft_model(model, lora)
+
+    if args.skip_train:
+        print("--- Skip train requested. Done.")
+        return
+
+    # 6) Train
+    print("--- Training (TPU FSDP) ---")
+    training_args = TrainingArguments(
+        output_dir=str(output_dir),
+        per_device_train_batch_size=BATCH_SIZE,
+        per_device_eval_batch_size=BATCH_SIZE,
+        gradient_accumulation_steps=GRADIENT_ACCUM,
+        learning_rate=LR,
+        num_train_epochs=args.epochs,
+        bf16=True,
+        logging_steps=50,
+        save_strategy="epoch",
+        eval_strategy="epoch" if ds_eval is not None else "no",
+        dataloader_drop_last=True,  # Required for FSDP v2
+        **fsdp_training_args,
+    )
+    trainer = Trainer(
+        model=model,
+        args=training_args,
+        train_dataset=ds_train,
+        eval_dataset=ds_eval,
+        tokenizer=tokenizer,
+    )
+    trainer.train()
+    trainer.save_model(str(output_dir))
+    tokenizer.save_pretrained(str(output_dir))
+    print(f"\n=== Done. Saved to {output_dir} ===")
+
+
+if __name__ == "__main__":
+    main()

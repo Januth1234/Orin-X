@@ -64,6 +64,17 @@ python run_finetune.py --data-path /kaggle/input/.../your-dataset --output-dir /
 
 Uses 4-bit quant, LoRA, balanced 2× GPU + CPU offload. See `run_finetune.py` for `--max-samples`, `--epochs`, etc.
 
+## Fine-tune on TPU (v5e-8, Google Cloud)
+
+On a **TPU VM** (e.g. v5e-8, 330 GB RAM), use FSDP + bf16 (no 4-bit; BitsAndBytes is GPU-only):
+
+```bash
+export PJRT_DEVICE=TPU   # if not already set
+python run_finetune_tpu.py --data-path /path/to/unified_txt --output-dir /path/out --max-samples 500000 --epochs 1
+```
+
+Requires: `optimum-tpu` (install from Google’s libtpu index), PyTorch/XLA, same `unified_*.txt` data. See `run_finetune_tpu.py` for options.
+
 ## Pipeline steps (what runs)
 
 | Step | Script | Purpose |

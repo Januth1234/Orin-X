@@ -164,6 +164,21 @@ os.chdir(REPO)
 
 ---
 
+## Option C: Fine-tune on TPU (Google Cloud TPU VM)
+
+If you have a **TPU VM** (e.g. v5e-8) with `unified_*.txt` available (e.g. copied from Kaggle or built elsewhere):
+
+```bash
+git clone https://github.com/Januth1234/Orin-X.git
+cd Orin-X
+export PJRT_DEVICE=TPU
+python run_finetune_tpu.py --data-path /path/to/unified_txt --output-dir /path/out --max-samples 500000 --epochs 1
+```
+
+Uses **FSDP + bf16 + LoRA** (no 4-bit on TPU). See `run_finetune_tpu.py` and README.
+
+---
+
 ## Quick reference – paths
 
 | What | Typical path |
