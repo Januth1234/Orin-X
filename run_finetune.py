@@ -32,8 +32,8 @@ GRADIENT_ACCUM = 16
 LR = 2e-5
 EPOCHS = 1
 LORA_R = 8
-# 12 GB per GPU max; rest goes to CPU. Override with MAX_GPU_GIB=10 if still OOM.
-_gpu_gib = int(os.environ.get("MAX_GPU_GIB", "12"))
+# Per-GPU cap so load is split across both GPUs + CPU (default 8; set MAX_GPU_GIB=10 if you have headroom).
+_gpu_gib = int(os.environ.get("MAX_GPU_GIB", "8"))
 MAX_MEMORY = {0: f"{_gpu_gib}GiB", 1: f"{_gpu_gib}GiB", "cpu": "26GiB"}
 NUM_WORKERS = 2  # 4 cores; 2 for dataloader to leave headroom
 
@@ -113,8 +113,8 @@ def main():
     if ds_eval is not None:
         ds_eval.set_format("torch")
 
-    # 4) Model (12 GB per GPU, rest on CPU; clear cache so load respects caps)
-    print("--- Loading model (4-bit, 12 GiB/GPU, rest on CPU) ---")
+    # 4) Model – force even split across 2 GPUs + CPU (avoid loading everything on GPU 1)
+    print("--- Loading model (4-bit, even split 2 GPUs + CPU) ---")
     try:
         import torch
         if torch.cuda.is_available():
@@ -128,14 +128,34 @@ def main():
         bnb_4bit_quant_type="nf4",
         bnb_4bit_use_double_quant=True,
     )
+    device_map = None
+    try:
+        # Pre-compute device_map so load respects max_memory (both GPUs + CPU, not just GPU 1)
+        import torch as _torch
+        from transformers import AutoConfig
+        from accelerate import init_empty_weights, infer_auto_device_map
+        config = AutoConfig.from_pretrained(MODEL_ID, trust_remote_code=True)
+        with init_empty_weights():
+            model_empty = AutoModelForCausalLM.from_config(config, trust_remote_code=True)
+        device_map = infer_auto_device_map(
+            model_empty,
+            max_memory=MAX_MEMORY,
+            no_split_module_classes=getattr(model_empty, "_no_split_modules", []),
+        )
+        del model_empty
+        if _torch.cuda.is_available():
+            _torch.cuda.empty_cache()
+        print("Using pre-computed device_map (even split)")
+    except Exception as e:
+        print(f"Pre-compute device_map skipped ({e}); using device_map='auto'")
+        device_map = "auto"
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_ID,
         quantization_config=bnb,
-        device_map="balanced",
-        max_memory=MAX_MEMORY,
+        device_map=device_map,
+        max_memory=MAX_MEMORY if device_map == "auto" else None,
         trust_remote_code=True,
         low_cpu_mem_usage=True,
-        offload_folder=None,
     )
     model = prepare_model_for_kbit_training(model)
     model.gradient_checkpointing_enable()
