@@ -74,7 +74,11 @@ def main():
     import subprocess
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers", "datasets", "accelerate", "peft", "bitsandbytes", "sentencepiece", "protobuf"], check=False)
 
-    from transformers import AutoModelForCausalLM, AutoProcessor, BitsAndBytesConfig, TrainingArguments, Trainer
+    from transformers import AutoModelForCausalLM, AutoProcessor, BitsAndBytesConfig, TrainingArguments
+    try:
+        from transformers import Trainer
+    except ImportError:
+        from transformers.trainer import Trainer  # Kaggle/TPU envs sometimes don't re-export
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from datasets import Dataset
 
