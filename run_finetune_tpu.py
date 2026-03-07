@@ -92,14 +92,17 @@ def main():
     from datasets import Dataset
 
     # 2) Optimum-TPU optional (Kaggle often has conflicting deps); fallback = Trainer native XLA/FSDP
+    use_optimum_fsdp = False
     try:
-        from optimum.tpu import fsdp_v2
+        from optimum.tpu import fsdp_v2  # noqa: F401
         fsdp_v2.use_fsdp_v2()
         use_optimum_fsdp = True
-    except Exception:
+    except (ImportError, ModuleNotFoundError, Exception):
         use_optimum_fsdp = False
         os.environ.setdefault("XLA_USE_SPMD", "1")
         os.environ.setdefault("XLA_USE_BF16", "1")
+    if not use_optimum_fsdp:
+        print("Using Trainer native XLA/FSDP (optimum-tpu not installed).")
 
     # 3) Data
     print("--- Loading corpus ---")
@@ -160,7 +163,6 @@ def main():
             print(f"Warning: get_fsdp_training_args failed ({e}). Using minimal XLA/FSDP args.")
             fsdp_training_args = _minimal_fsdp_args()
     else:
-        print("Using Trainer native XLA/FSDP (optimum-tpu not installed).")
         fsdp_training_args = _minimal_fsdp_args()
 
     # LoRA
