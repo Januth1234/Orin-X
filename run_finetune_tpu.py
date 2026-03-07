@@ -34,13 +34,27 @@ LORA_R = 16
 
 
 def _minimal_fsdp_args():
-    """XLA/FSDP args for Trainer when optimum-tpu is not available (e.g. Kaggle)."""
+    """XLA/FSDP args for Trainer when optimum-tpu is not available. May not be supported in all transformers versions."""
     return {
         "xla": True,
         "xla_fsdp_v2": True,
         "xla_fsdp_grad_ckpt": True,
         "fsdp": "full_shard",
     }
+
+
+def _filter_supported_training_args(extra: dict):
+    """Drop keys that this transformers version's TrainingArguments doesn't accept."""
+    from transformers import TrainingArguments
+    try:
+        import inspect
+        sig = inspect.signature(TrainingArguments.__init__)
+        allowed = set(sig.parameters.keys()) - {"self", "kwargs"}
+    except Exception:
+        allowed = None
+    if allowed is None:
+        return {}
+    return {k: v for k, v in extra.items() if k in allowed}
 
 
 def load_corpus_capped(path: Path, max_samples: int):
@@ -180,8 +194,11 @@ def main():
         print("--- Skip train requested. Done.")
         return
 
-    # 6) Train
+    # 6) Train (only pass FSDP/XLA args that this transformers version accepts)
     print("--- Training (TPU FSDP) ---")
+    extra_args = _filter_supported_training_args(fsdp_training_args)
+    if not extra_args and fsdp_training_args:
+        print("Note: This transformers version does not accept xla/fsdp args; relying on XLA env vars.")
     training_args = TrainingArguments(
         output_dir=str(output_dir),
         per_device_train_batch_size=BATCH_SIZE,
@@ -193,8 +210,8 @@ def main():
         logging_steps=50,
         save_strategy="epoch",
         eval_strategy="epoch" if ds_eval is not None else "no",
-        dataloader_drop_last=True,  # Required for FSDP v2
-        **fsdp_training_args,
+        dataloader_drop_last=True,
+        **extra_args,
     )
     trainer = Trainer(
         model=model,
