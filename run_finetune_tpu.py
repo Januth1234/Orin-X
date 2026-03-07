@@ -43,18 +43,13 @@ def _minimal_fsdp_args():
     }
 
 
+# Keys that often cause TypeError on older transformers (Colab/Kaggle); do not pass these.
+_XLA_FSDP_KEYS = {"xla", "xla_fsdp_v2", "xla_fsdp_grad_ckpt", "fsdp"}
+
+
 def _filter_supported_training_args(extra: dict):
-    """Drop keys that this transformers version's TrainingArguments doesn't accept."""
-    from transformers import TrainingArguments
-    try:
-        import inspect
-        sig = inspect.signature(TrainingArguments.__init__)
-        allowed = set(sig.parameters.keys()) - {"self", "kwargs"}
-    except Exception:
-        allowed = None
-    if allowed is None:
-        return {}
-    return {k: v for k, v in extra.items() if k in allowed}
+    """Drop xla/fsdp keys that cause TypeError on many Colab/Kaggle transformers builds."""
+    return {k: v for k, v in extra.items() if k not in _XLA_FSDP_KEYS}
 
 
 def load_corpus_capped(path: Path, max_samples: int):
