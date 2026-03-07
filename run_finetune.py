@@ -16,7 +16,8 @@ import random
 import argparse
 from pathlib import Path
 
-# Reduce CUDA fragmentation
+# Reduce CUDA fragmentation (use new env name; keep old for compatibility)
+os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 # --- Config (override with env or CLI) ---
@@ -31,8 +32,9 @@ GRADIENT_ACCUM = 16
 LR = 2e-5
 EPOCHS = 1
 LORA_R = 8
-# Equal split across 2 GPUs + RAM
-MAX_MEMORY = {0: "9GiB", 1: "9GiB", "cpu": "28GiB"}
+# 12 GB per GPU max; rest goes to CPU. Override with MAX_GPU_GIB=10 if still OOM.
+_gpu_gib = int(os.environ.get("MAX_GPU_GIB", "12"))
+MAX_MEMORY = {0: f"{_gpu_gib}GiB", 1: f"{_gpu_gib}GiB", "cpu": "26GiB"}
 NUM_WORKERS = 2  # 4 cores; 2 for dataloader to leave headroom
 
 
@@ -111,8 +113,15 @@ def main():
     if ds_eval is not None:
         ds_eval.set_format("torch")
 
-    # 4) Model (balanced 2 GPU + CPU)
-    print("--- Loading model (4-bit, balanced GPU + CPU) ---")
+    # 4) Model (12 GB per GPU, rest on CPU; clear cache so load respects caps)
+    print("--- Loading model (4-bit, 12 GiB/GPU, rest on CPU) ---")
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+    except Exception:
+        pass
     bnb = BitsAndBytesConfig(
         load_in_4bit=True,
         bnb_4bit_compute_dtype="float16",
@@ -126,6 +135,7 @@ def main():
         max_memory=MAX_MEMORY,
         trust_remote_code=True,
         low_cpu_mem_usage=True,
+        offload_folder=None,
     )
     model = prepare_model_for_kbit_training(model)
     model.gradient_checkpointing_enable()
