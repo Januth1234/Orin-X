@@ -74,6 +74,7 @@ def main():
     p.add_argument("--output-dir", default=os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_DIR), help="Save adapter + tokenizer")
     p.add_argument("--max-samples", type=int, default=MAX_SAMPLES, help=f"Max lines (default {MAX_SAMPLES})")
     p.add_argument("--epochs", type=int, default=EPOCHS)
+    p.add_argument("--max-steps", type=int, default=-1, help="If > 0, run only this many steps (e.g. 1 to test)")
     p.add_argument("--skip-train", action="store_true", help="Only load data + model")
     args = p.parse_args()
 
@@ -185,6 +186,14 @@ def main():
     )
     model = get_peft_model(model, lora)
 
+    # Move model to TPU so training actually runs (Trainer may not do this when xla args are stripped)
+    try:
+        import torch_xla.core.xla_model as xm
+        model = model.to(xm.xla_device())
+        print("Model moved to TPU device.")
+    except Exception as e:
+        print(f"Note: Could not move to XLA device ({e}). Continuing anyway.")
+
     if args.skip_train:
         print("--- Skip train requested. Done.")
         return
@@ -194,7 +203,7 @@ def main():
     extra_args = _filter_supported_training_args(fsdp_training_args)
     if not extra_args and fsdp_training_args:
         print("Note: This transformers version does not accept xla/fsdp args; relying on XLA env vars.")
-    training_args = TrainingArguments(
+    train_kw = dict(
         output_dir=str(output_dir),
         per_device_train_batch_size=BATCH_SIZE,
         per_device_eval_batch_size=BATCH_SIZE,
@@ -208,6 +217,9 @@ def main():
         dataloader_drop_last=True,
         **extra_args,
     )
+    if args.max_steps > 0:
+        train_kw["max_steps"] = args.max_steps
+    training_args = TrainingArguments(**train_kw)
     # Some envs (Colab) use a Trainer that doesn't accept tokenizer
     import inspect
     sig = inspect.signature(Trainer.__init__)
@@ -220,7 +232,16 @@ def main():
     if "tokenizer" in sig.parameters:
         trainer_kw["tokenizer"] = tokenizer
     trainer = Trainer(**trainer_kw)
-    trainer.train()
+    print("Starting trainer.train() (first step may take 5-15 min on TPU)...")
+    import sys
+    sys.stdout.flush()
+    try:
+        trainer.train()
+    except Exception as e:
+        print(f"Training failed: {e}")
+        import traceback
+        traceback.print_exc()
+        raise
     trainer.save_model(str(output_dir))
     tokenizer.save_pretrained(str(output_dir))
     print(f"\n=== Done. Saved to {output_dir} ===")
