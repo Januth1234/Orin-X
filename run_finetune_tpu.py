@@ -233,7 +233,6 @@ def main():
         trainer_kw["tokenizer"] = tokenizer
     trainer = Trainer(**trainer_kw)
     print("Starting trainer.train() (first step may take 5-15 min on TPU)...")
-    import sys
     sys.stdout.flush()
     try:
         trainer.train()
