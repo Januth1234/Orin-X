@@ -208,13 +208,18 @@ def main():
         dataloader_drop_last=True,
         **extra_args,
     )
-    trainer = Trainer(
+    # Some envs (Colab) use a Trainer that doesn't accept tokenizer
+    import inspect
+    sig = inspect.signature(Trainer.__init__)
+    trainer_kw = dict(
         model=model,
         args=training_args,
         train_dataset=ds_train,
         eval_dataset=ds_eval,
-        tokenizer=tokenizer,
     )
+    if "tokenizer" in sig.parameters:
+        trainer_kw["tokenizer"] = tokenizer
+    trainer = Trainer(**trainer_kw)
     trainer.train()
     trainer.save_model(str(output_dir))
     tokenizer.save_pretrained(str(output_dir))
