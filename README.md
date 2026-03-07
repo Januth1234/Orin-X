@@ -48,7 +48,21 @@ Runs **all scrapers** (NIE PDFs, Sri Lanka 100+ sources), your 3M lines, MADLAD,
 
 Outputs: `unified_si.txt`, `unified_ta.txt`, `unified_en.txt` in `data/` (or `/kaggle/working/data/` on Kaggle). Use these for fine-tuning **Phi-4 14B** (QLoRA) in a follow-up notebook.
 
+**Using your own datasets with scraped data:** Put your `unified_*.txt` (or raw `.txt`) in the same dataset or `DATA_DIR`. The pipeline merges everything; add your files to `raw/` (e.g. `raw/my_sinhala.txt`) or use a Kaggle dataset that already contains `unified_si.txt` / `unified_ta.txt`. For fine-tuning, point `run_finetune.py` at the folder that has the merged `unified_*.txt` (scraped + yours).
+
 **Note:** Scrapers use polite delays (~2.5s between requests). NIE + Sri Lanka can take 1–3 hours. Enable "Internet" in Notebook settings.
+
+## One-command fine-tune (Phi-4-reasoning-vision-15B, 2× T4, 30 GB RAM)
+
+After you have `unified_*.txt` (from scrapers + your own data), run QLoRA in one go:
+
+```bash
+python run_finetune.py
+# Or on Kaggle (data path = your dataset with unified_*.txt):
+python run_finetune.py --data-path /kaggle/input/.../your-dataset --output-dir /kaggle/working/phi4-qlora
+```
+
+Uses 4-bit quant, LoRA, balanced 2× GPU + CPU offload. See `run_finetune.py` for `--max-samples`, `--epochs`, etc.
 
 ## Pipeline steps (what runs)
 
