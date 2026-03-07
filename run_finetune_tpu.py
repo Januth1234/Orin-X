@@ -33,6 +33,16 @@ EPOCHS = 1
 LORA_R = 16
 
 
+def _minimal_fsdp_args():
+    """XLA/FSDP args for Trainer when optimum-tpu is not available (e.g. Kaggle)."""
+    return {
+        "xla": True,
+        "xla_fsdp_v2": True,
+        "xla_fsdp_grad_ckpt": True,
+        "fsdp": "full_shard",
+    }
+
+
 def load_corpus_capped(path: Path, max_samples: int):
     rows = []
     for f in sorted(path.glob("unified_*.txt")):
@@ -64,26 +74,32 @@ def main():
 
     print("=== Phi-4-reasoning-vision-15B TPU (FSDP + bf16 + LoRA) ===\n")
 
-    # 1) Install deps (optimum-tpu from Google index; rest from PyPI)
+    # 1) Install deps (skip optimum-tpu to avoid Kaggle dependency conflicts; use Trainer built-in XLA/FSDP)
     print("--- Installing dependencies ---")
     import subprocess
-    subprocess.run([
-        sys.executable, "-m", "pip", "install", "-q",
-        "optimum-tpu", "-f", "https://storage.googleapis.com/libtpu-releases/index.html",
-    ], check=False)
     subprocess.run([
         sys.executable, "-m", "pip", "install", "-q",
         "transformers", "datasets", "accelerate", "peft", "trl", "sentencepiece", "protobuf",
     ], check=False)
 
     import torch
-    from transformers import AutoModelForCausalLM, AutoProcessor, TrainingArguments, Trainer
+    from transformers import AutoModelForCausalLM, AutoProcessor, TrainingArguments
+    try:
+        from transformers import Trainer
+    except ImportError:
+        from transformers.trainer import Trainer
     from peft import LoraConfig, get_peft_model, TaskType
     from datasets import Dataset
-    from optimum.tpu import fsdp_v2
 
-    # 2) Enable FSDP v2 before loading model
-    fsdp_v2.use_fsdp_v2()
+    # 2) Optimum-TPU optional (Kaggle often has conflicting deps); fallback = Trainer native XLA/FSDP
+    try:
+        from optimum.tpu import fsdp_v2
+        fsdp_v2.use_fsdp_v2()
+        use_optimum_fsdp = True
+    except Exception:
+        use_optimum_fsdp = False
+        os.environ.setdefault("XLA_USE_SPMD", "1")
+        os.environ.setdefault("XLA_USE_BF16", "1")
 
     # 3) Data
     print("--- Loading corpus ---")
@@ -136,17 +152,16 @@ def main():
     )
     model.gradient_checkpointing_enable()
 
-    # FSDP training args (must be obtained before PEFT so sharding sees full structure)
-    try:
-        fsdp_training_args = fsdp_v2.get_fsdp_training_args(model)
-    except Exception as e:
-        print(f"Warning: get_fsdp_training_args failed ({e}). Using minimal XLA/FSDP args.")
-        fsdp_training_args = {
-            "xla": True,
-            "xla_fsdp_v2": True,
-            "xla_fsdp_grad_ckpt": True,
-            "fsdp": "full_shard",
-        }
+    # FSDP training args: use optimum-tpu if available, else Trainer native XLA/FSDP
+    if use_optimum_fsdp:
+        try:
+            fsdp_training_args = fsdp_v2.get_fsdp_training_args(model)
+        except Exception as e:
+            print(f"Warning: get_fsdp_training_args failed ({e}). Using minimal XLA/FSDP args.")
+            fsdp_training_args = _minimal_fsdp_args()
+    else:
+        print("Using Trainer native XLA/FSDP (optimum-tpu not installed).")
+        fsdp_training_args = _minimal_fsdp_args()
 
     # LoRA
     lora = LoraConfig(
